@@ -277,6 +277,7 @@
     function changeLanguage(lang, flagUrl) {
         document.getElementById('currentFlag').src = flagUrl;
         document.getElementById('currentLangText').innerText = lang;
+        localStorage.setItem('lang', lang); // Сохранение выбора
         
         if (lang === 'EN') {
             document.getElementById('siteSubtitle').innerText = 'Database and applications';
@@ -291,6 +292,18 @@
         }
     }
 
+// --- Восстановление настроек при загрузке ---
+window.onload = () => {
+    // Восстановление темы
+    if (localStorage.getItem('theme') === 'light') {
+        document.documentElement.setAttribute('data-theme', 'light');
+    }
+    // Восстановление языка
+    const savedLang = localStorage.getItem('lang');
+    if (savedLang === 'EN') changeLanguage('EN', 'https://flagcdn.com');
+    else changeLanguage('RU', 'https://flagcdn.com');
+};
+    
     // Переключение тёмной/светлой темы [bb3e9cbd1baaf856167cdfea41942d9e]
     function toggleTheme() {
         const currentTheme = document.documentElement.getAttribute('data-theme');
