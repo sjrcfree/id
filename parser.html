@@ -5,24 +5,36 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Анализатор логов SJRC</title>
 <style>
-/* Базовые стили интерфейса */
-body { font-family: sans-serif; margin: 20px; }
-.card { padding: 20px; border: 1px solid #ccc; border-radius: 8px; }
-#map { width: 100%; height: 400px; margin-top: 15px; }
+    /* Базовые стили для интерфейса анализатора */
+    body { font-family: Arial, sans-serif; max-width: 900px; margin: 20px auto; padding: 0 15px; background: #f5f5f5; }
+    .card { background: white; padding: 25px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); margin-bottom: 20px; }
+    input[type="file"] { margin: 15px 0; padding: 10px; width: 100%; box-sizing: border-box; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin: 15px 0; }
+    .stat-box { background: #f8f9fa; padding: 12px; border-left: 4px solid #007bff; border-radius: 4px; }
+    #map { width: 100%; height: 450px; border-radius: 6px; border: 1px solid #ddd; margin-top: 15px; }
 </style>
-<!-- Подключение Google Maps (укажите API ключ) -->
+<!-- Подключение Google Maps API -->
 <script src="https://googleapis.com"></script>
 </head>
 <body>
 <div class="card">
-<h2>Анализатор логов</h2>
-<input type="file" id="uploadFile" accept=".txt">
-<div id="map"></div>
+    <h2>Анализатор полетных логов SJRC (.db)</h2>
+    <p>Выберите текстовый файл лога для анализа параметров и построения маршрута.</p>
+    
+    <input type="file" id="uploadFile">
+    
+    <div class="stats-grid">
+        <div class="stat-box">Модель: <b id="txtModel">-</b></div>
+        <div class="stat-box">Макс. высота: <b id="txtAlt">0</b> м</div>
+        <div class="stat-box">Макс. скорость: <b id="txtSpeed">0</b> м/с</div>
+    </div>
+    
+    <div id="map"></div>
 </div>
+
 <script>
 let map, flightPath;
 
-// Инициализация карты Google Maps при загрузке страницы
 function initMap() {
     map = new google.maps.Map(document.getElementById('map'), {
         zoom: 12,
@@ -36,8 +48,6 @@ function initMap() {
     });
 }
 window.onload = initMap;
-
-// Обработка выбора файла пользователем
 document.getElementById('uploadFile').addEventListener('change', function(e) {
     const file = e.target.files[0];
     if (!file) return;
@@ -48,29 +58,48 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
         const lines = text.split('\n');
         const coordinates = [];
         
-        // Регулярные выражения для поиска нужных данных в строках
+        let maxAltitude = 0;
+        let maxSpeed = 0;
+        let droneModel = "Не определена";
+
         const coordsRegex = /planeLatitude\s*=\s*([\d,]+).*planeLongitude\s*=\s*([\d,]+)/;
-        const flightDataRegex = /Altitude\s*=\s*(\d+).*Speed\s*=\s*(\d+)/;
+        const modelRegex = /products_type\s*=\s*([A-Za-z0-9_]+)/;
+        const telemetryRegex = /Altitude\s*=\s*(-?\d+).*Speed\s*=\s*(-?\d+)/;
 
         lines.forEach(line => {
-            // Парсинг координат (заменяем запятую на точку для Float)
+            const modelMatch = line.match(modelRegex);
+            if (modelMatch) droneModel = modelMatch[1];
+
             const coordsMatch = line.match(coordsRegex);
             if (coordsMatch) {
                 const lat = parseFloat(coordsMatch[1].replace(',', '.'));
                 const lng = parseFloat(coordsMatch[2].replace(',', '.'));
-                if (lat && lng) {
+                if (!isNaN(lat) && !isNaN(lng)) {
                     coordinates.push({lat: lat, lng: lng});
                 }
             }
-        });
 
-        // Отображение маршрута на карте, если данные найдены
+            const telemetryMatch = line.match(telemetryRegex);
+            if (telemetryMatch) {
+                const currentAlt = Math.abs(parseInt(telemetryMatch[1], 10));
+                const currentSpeed = Math.abs(parseInt(telemetryMatch[2], 10));
+                if (currentAlt > maxAltitude) maxAltitude = currentAlt;
+                if (currentSpeed > maxSpeed) maxSpeed = currentSpeed;
+            }
+        });
         if (coordinates.length > 0) {
             flightPath.setPath(coordinates);
-            map.setCenter(coordinates[0]);
+            
+            const bounds = new google.maps.LatLngBounds();
+            coordinates.forEach(coord => bounds.extend(coord));
+            map.fitBounds(bounds);
         } else {
-            alert('Координаты в файле не обнаружены.');
+            alert('Координаты полета в выбранном файле лога не обнаружены.');
         }
+
+        document.getElementById('txtModel').innerText = droneModel;
+        document.getElementById('txtAlt').innerText = maxAltitude;
+        document.getElementById('txtSpeed').innerText = maxSpeed;
     };
     reader.readAsText(file);
 });
