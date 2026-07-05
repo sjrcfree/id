@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Анализатор логов SJRC</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 800px; margin: 20px auto; padding: 0 10px; background: #f5f5f5; color: #333; }
+        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        input[type="file"] { margin: 15px 0; padding: 10px; background: #e0e0e0; border-radius: 4px; cursor: pointer; }
+        .status { padding: 10px; border-radius: 4px; display: none; margin-top: 10px; }
+        .error { background: #ffebee; color: #c62828; }
+        .success { background: #e8f5e9; color: #2e7d32; }
+        ul { background: #fff; padding: 15px 35px; border-radius: 4px; border: 1px solid #ddd; }
+        li { margin-bottom: 5px; font-family: monospace; font-size: 14px; }
+    </style>
+    <!-- Подключаем библиотеку sql.js для чтения SQLite -->
+    <script src="https://cloudflare.com"></script>
+</head>
+<body>
+
+    <div class="card">
+        <h2>Анализатор полетных логов SJRC (.db)</h2>
+        <p>Выберите файл лога с расширением .db, чтобы узнать структуру таблиц квадрокоптера.</p>
+        <input type="file" id="uploadFile" accept=".db">
+        <div id="statusMessage" class="status"></div>
+    </div>
+
+    <div id="tablesOutput" class="card" style="display: none;">
+        <h3>Обнаруженные таблицы в вашей базе данных:</h3>
+        <p>Скопируйте этот список и отправьте в чат, чтобы мы настроили графики и карту:</p>
+        <ul id="tablesList"></ul>
+    </div>
+
+    <script>
+        document.getElementById('uploadFile').addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const status = document.getElementById('statusMessage');
+            const tablesOutput = document.getElementById('tablesOutput');
+            const tablesList = document.getElementById('tablesList');
+
+            status.style.display = 'block';
+            status.className = 'status success';
+            status.innerText = 'Загрузка библиотек WebAssembly... подождите...';
+            tablesOutput.style.display = 'none';
+            tablesList.innerHTML = '';
+
+            try {
+                // Инициализируем sql.js
+                const config = { locateFile: filename => `https://cloudflare.com{filename}` };
+                const SQL = await initSqlJs(config);
+                
+                status.innerText = 'Чтение файла базы данных...';
+
+                const reader = new FileReader();
+                reader.onload = function() {
+                    try {
+                        const Uints = new Uint8Array(reader.result);
+                        const db = new SQL.Database(Uints);
+                        
+                        // Получаем список всех пользовательских таблиц в SQLite
+                        const res = db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';");
+                        
+                        if (res.length === 0 || !res[0].values.length) {
+                            status.className = 'status error';
+                            status.innerText = 'Файл успешно прочитан, но внутри нет стандартных таблиц базы данных.';
+                            return;
+                        }
+
+                        // Выводим список найденных таблиц
+                        res[0].values.forEach(row => {
+                            const li = document.createElement('li');
+                            li.innerText = row[0];
+                            tablesList.appendChild(li);
+                        });
+
+                        status.innerText = 'Файл успешно проанализирован!';
+                        tablesOutput.style.display = 'block';
+
+                    } catch (dbErr) {
+                        status.className = 'status error';
+                        status.innerText = 'Ошибка разбора SQLite: ' + dbErr.message;
+                    }
+                };
+                reader.readAsArrayBuffer(file);
+
+            } catch (err) {
+                status.className = 'status error';
+                status.innerText = 'Не удалось инициализировать парсер: ' + err.message;
+            }
+        });
+    </script>
+</body>
+</html>
