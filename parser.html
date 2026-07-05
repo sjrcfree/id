@@ -17,8 +17,8 @@
         .back-btn { display: inline-block; margin-bottom: 15px; color: #007bff; text-decoration: none; }
         .back-btn:hover { text-decoration: underline; }
     </style>
-    <!-- Используем стабильную CDN-ссылку на sql-wasm.js -->
-    <script src="https://cloudflare.com"></script>
+    <!-- Подключаем стабильный скрипт sql.js через CDN jsDelivr -->
+    <script src="https://jsdelivr.net"></script>
 </head>
 <body>
 
@@ -36,30 +36,7 @@
         <p>Скопируйте этот список и отправьте в чат, чтобы мы настроили графики и карту:</p>
         <ul id="tablesList"></ul>
     </div>
-<script>
-        // Функция проверки готовности библиотеки перед началом работы
-        async function initDatabaseEngine() {
-            const status = document.getElementById('statusMessage');
-            
-            // Если библиотека ещё загружается, ждем её появления в глобальной видимости
-            if (typeof initSqlJs === 'undefined') {
-                for (let i = 0; i < 10; i++) {
-                    await new Promise(resolve => setTimeout(resolve, 500));
-                    if (typeof initSqlJs !== 'undefined') break;
-                }
-            }
-
-            if (typeof initSqlJs === 'undefined') {
-                throw new Error("Библиотека sql.js не смогла загрузиться из сети. Попробуйте обновить страницу.");
-            }
-
-            // Конфигурируем и загружаем WebAssembly файл из того же CDN
-            const config = { 
-                locateFile: filename => `https://cloudflare.com{filename}` 
-            };
-            return await initSqlJs(config);
-        }
-
+    <script>
         document.getElementById('uploadFile').addEventListener('change', async (e) => {
             const file = e.target.files[0];
             if (!file) return;
@@ -75,10 +52,15 @@
             tablesList.innerHTML = '';
 
             try {
-                // Ждем инициализации
-                const SQL = await initDatabaseEngine();
+                // Прямая настройка путей к WebAssembly файлу на jsDelivr CDN
+                const config = { 
+                    locateFile: filename => `https://jsdelivr.net{filename}` 
+                };
                 
-                status.innerText = 'Файл выбран. Чтение и парсинг структуры базы данных...';
+                // Запуск движка базы данных
+                const SQL = await initSqlJs(config);
+                
+                status.innerText = 'Чтение и парсинг структуры базы данных...';
 
                 const reader = new FileReader();
                 reader.onload = function() {
