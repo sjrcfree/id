@@ -18,8 +18,8 @@
 </head>
 <body>
 <div class="card">
-    <h2>Парсер полетных логов SJRC</h2>
-    <p>Выберите файл лога в формате .db или .txt для анализа параметров, построения маршрута и графиков.</p>
+    <h2>Парсер полетных логов SJRC F11</h2>
+    <p>Выберите оригинальный файл лога (.db / .txt) для автоматического построения трека и графиков.</p>
     
     <input type="file" id="uploadFile">
     
@@ -53,7 +53,7 @@ function initMap() {
             map: map
         });
     } catch(e) {
-        console.error("Ошибка инициализации карт:", e);
+        console.error("Критическая ошибка Google Maps:", e);
     }
 }
 window.onload = initMap;
@@ -80,36 +80,39 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
         let timeIndex = 0;
 
         lines.forEach(line => {
-            // 1. Поиск модели
-            const modelMatch = line.match(/products_type\s*=\s*([A-Za-z0-9_]+)/);
+            // 1. Извлечение модели из экранированной JSON-строки
+            const modelMatch = line.match(/products_type\\*"\s*:\s*\\*"([A-Za-z0-9_]+)/);
             if (modelMatch && modelMatch[1]) {
                 droneModel = modelMatch[1];
             }
 
-            // 2. Поиск координат [Долгота, Широта]
+            // 2. Парсинг китайских координат. В логе: [Долгота, Широта] -> Меняем местами для Google Карты!
             const coordsMatch = line.match(/飞机坐标\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]/);
             if (coordsMatch && coordsMatch[1] && coordsMatch[2]) {
                 const lng = parseFloat(coordsMatch[1]);
                 const lat = parseFloat(coordsMatch[2]);
-                if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
+                if (!isNaN(lat) && !isNaN(lng) && lat > 0 && lng > 0) {
                     coordinates.push({lat: lat, lng: lng});
                 }
             }
 
-            // 3. Вытаскиваем высоту и скорость
-            const altMatch = line.match(/Altitude\s*=\s*(-?\d+)/);
-            const speedMatch = line.match(/Speed\s*=\s*(-?\d+)/);
+            // 3. Сбор телеметрии. Проверяем вариации Altitude/AltitudeBaro и Speed/SpeedHorizontal
+            const altMatch = line.match(/Altitude(?:Baro)?\s*=\s*(-?\d+)/);
+            const speedMatch = line.match(/Speed(?:Horizontal)?\s*=\s*(-?\d+)/);
             
             if (altMatch || speedMatch) {
                 let currentAlt = altData.length > 0 ? altData[altData.length - 1] : 0;
                 let currentSpeed = speedData.length > 0 ? speedData[speedData.length - 1] : 0;
                 
                 if (altMatch && altMatch[1]) {
-                    currentAlt = Math.abs(parseInt(altMatch[1], 10));
+                    // Делим на 10, если в логе дециметры (проверьте по реальному полету)
+                    let rawAlt = Math.abs(parseInt(altMatch[1], 10));
+                    currentAlt = rawAlt > 1000 ? Math.round(rawAlt / 10) : rawAlt; 
                     if (currentAlt > maxAltitude) maxAltitude = currentAlt;
                 }
                 if (speedMatch && speedMatch[1]) {
-                    currentSpeed = Math.abs(parseInt(speedMatch[1], 10));
+                    let rawSpeed = Math.abs(parseInt(speedMatch[1], 10));
+                    currentSpeed = rawSpeed > 100 ? Math.round(rawSpeed / 10) : rawSpeed;
                     if (currentSpeed > maxSpeed) maxSpeed = currentSpeed;
                 }
                 
@@ -118,11 +121,10 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
                 labels.push(timeIndex++);
             }
 
-            // 4. Поиск батареи
-            const batMatch = line.match(/(?:BatPct|BatPer)\s*=\s*(\d+)/) || line.match(/飞机电量\s*:\s*(\d+)%/);
-            if (batMatch && (batMatch[1] || batMatch[2])) {
-                const val = batMatch[1] || batMatch[2];
-                const currentBat = parseInt(val, 10);
+            // 4. Анализ разряда батареи квадрокоптера
+            const batMatch = line.match(/(?:BatPct|BatPer)\s*=\s*(\d+)/) || line.match(/飞机电量\s*:\s*(\d+)/);
+            if (batMatch && batMatch[1]) {
+                const currentBat = parseInt(batMatch[1], 10);
                 if (currentBat > 0 && currentBat <= 100) {
                     if (currentBat < minBattery) minBattery = currentBat;
                     batData.push(currentBat);
@@ -130,7 +132,7 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
             }
         });
 
-        // Вывод на карту
+        // Перерисовка карты и подгонка масштаба
         if (coordinates.length > 0 && map && flightPath) {
             flightPath.setPath(coordinates);
             const bounds = new google.maps.LatLngBounds();
@@ -140,13 +142,13 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
             alert('Координаты полета в выбранном файле лога не обнаружены.');
         }
 
-        // Вывод статистики
+        // Рендеринг статистики на страницу
         document.getElementById('txtModel').innerText = droneModel;
         document.getElementById('txtAlt').innerText = maxAltitude;
         document.getElementById('txtSpeed').innerText = maxSpeed;
         document.getElementById('txtMinBat').innerText = minBattery === 100 ? '-' : minBattery;
 
-        // Отрисовка графиков телеметрии
+        // Построение графиков
         if (telemetryChart) telemetryChart.destroy();
         const ctx = document.getElementById('telemetryChart').getContext('2d');
         telemetryChart = new Chart(ctx, {
