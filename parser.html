@@ -7,17 +7,22 @@
     <style>
         body { font-family: Arial, sans-serif; max-width: 800px; margin: 20px auto; padding: 0 10px; background: #f5f5f5; color: #333; }
         .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); margin-bottom: 20px; }
-        input[type="file"] { margin: 15px 0; padding: 10px; background: #e0e0e0; border-radius: 4px; cursor: pointer; }
-        .status { padding: 10px; border-radius: 4px; display: none; margin-top: 10px; }
-        .error { background: #ffebee; color: #c62828; }
-        .success { background: #e8f5e9; color: #2e7d32; }
+        input[type="file"] { margin: 15px 0; padding: 10px; background: #e0e0e0; border-radius: 4px; cursor: pointer; display: block; width: 100%; box-sizing: border-box; }
+        .status { padding: 10px; border-radius: 4px; display: none; margin-top: 10px; font-weight: bold; }
+        .error { background: #ffebee; color: #c62828; border-left: 5px solid #c62828; }
+        .success { background: #e8f5e9; color: #2e7d32; border-left: 5px solid #2e7d32; }
+        .info { background: #e3f2fd; color: #0d47a1; border-left: 5px solid #0d47a1; }
         ul { background: #fff; padding: 15px 35px; border-radius: 4px; border: 1px solid #ddd; }
-        li { margin-bottom: 5px; font-family: monospace; font-size: 14px; }
+        li { margin-bottom: 5px; font-family: monospace; font-size: 14px; color: #004d40; }
+        .back-btn { display: inline-block; margin-bottom: 15px; color: #007bff; text-decoration: none; }
+        .back-btn:hover { text-decoration: underline; }
     </style>
-    <!-- Подключаем библиотеку sql.js для чтения SQLite -->
+    <!-- Используем стабильную CDN-ссылку на sql-wasm.js -->
     <script src="https://cloudflare.com"></script>
 </head>
 <body>
+
+    <a href="index.html" class="back-btn">← На главную</a>
 
     <div class="card">
         <h2>Анализатор полетных логов SJRC (.db)</h2>
@@ -31,8 +36,30 @@
         <p>Скопируйте этот список и отправьте в чат, чтобы мы настроили графики и карту:</p>
         <ul id="tablesList"></ul>
     </div>
+<script>
+        // Функция проверки готовности библиотеки перед началом работы
+        async function initDatabaseEngine() {
+            const status = document.getElementById('statusMessage');
+            
+            // Если библиотека ещё загружается, ждем её появления в глобальной видимости
+            if (typeof initSqlJs === 'undefined') {
+                for (let i = 0; i < 10; i++) {
+                    await new Promise(resolve => setTimeout(resolve, 500));
+                    if (typeof initSqlJs !== 'undefined') break;
+                }
+            }
 
-    <script>
+            if (typeof initSqlJs === 'undefined') {
+                throw new Error("Библиотека sql.js не смогла загрузиться из сети. Попробуйте обновить страницу.");
+            }
+
+            // Конфигурируем и загружаем WebAssembly файл из того же CDN
+            const config = { 
+                locateFile: filename => `https://cloudflare.com{filename}` 
+            };
+            return await initSqlJs(config);
+        }
+
         document.getElementById('uploadFile').addEventListener('change', async (e) => {
             const file = e.target.files[0];
             if (!file) return;
@@ -42,17 +69,16 @@
             const tablesList = document.getElementById('tablesList');
 
             status.style.display = 'block';
-            status.className = 'status success';
-            status.innerText = 'Загрузка библиотек WebAssembly... подождите...';
+            status.className = 'status info';
+            status.innerText = 'Инициализация движка базы данных... Пожалуйста, подождите.';
             tablesOutput.style.display = 'none';
             tablesList.innerHTML = '';
 
             try {
-                // Инициализируем sql.js
-                const config = { locateFile: filename => `https://cloudflare.com{filename}` };
-                const SQL = await initSqlJs(config);
+                // Ждем инициализации
+                const SQL = await initDatabaseEngine();
                 
-                status.innerText = 'Чтение файла базы данных...';
+                status.innerText = 'Файл выбран. Чтение и парсинг структуры базы данных...';
 
                 const reader = new FileReader();
                 reader.onload = function() {
@@ -60,35 +86,36 @@
                         const Uints = new Uint8Array(reader.result);
                         const db = new SQL.Database(Uints);
                         
-                        // Получаем список всех пользовательских таблиц в SQLite
+                        // Запрос списка всех таблиц в файле SQLite
                         const res = db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';");
                         
                         if (res.length === 0 || !res[0].values.length) {
                             status.className = 'status error';
-                            status.innerText = 'Файл успешно прочитан, но внутри нет стандартных таблиц базы данных.';
+                            status.innerText = 'Файл успешно прочитан, но внутри нет доступных таблиц данных.';
                             return;
                         }
 
-                        // Выводим список найденных таблиц
+                        // Выводим полученный список на экран
                         res[0].values.forEach(row => {
                             const li = document.createElement('li');
                             li.innerText = row[0];
                             tablesList.appendChild(li);
                         });
 
+                        status.className = 'status success';
                         status.innerText = 'Файл успешно проанализирован!';
                         tablesOutput.style.display = 'block';
 
                     } catch (dbErr) {
                         status.className = 'status error';
-                        status.innerText = 'Ошибка разбора SQLite: ' + dbErr.message;
+                        status.innerText = 'Ошибка разбора SQLite структуры: ' + dbErr.message;
                     }
                 };
                 reader.readAsArrayBuffer(file);
 
             } catch (err) {
                 status.className = 'status error';
-                status.innerText = 'Не удалось инициализировать парсер: ' + err.message;
+                status.innerText = 'Не удалось запустить парсер: ' + err.message;
             }
         });
     </script>
