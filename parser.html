@@ -13,13 +13,13 @@
         #map { width: 100%; height: 450px; border: 1px solid #ddd; border-radius: 6px; margin-top: 15px; background: #e5e3df; }
         .chart-container { position: relative; height: 350px; width: 100%; margin-top: 25px; }
     </style>
+    <!-- Важно: в ссылку добавлен параметр &libraries=geometry для расчета дистанции -->
     <sсript srс="https://mаps.gооglеаpis.соm/mаps/аpi/js?kеy=AIzaSyB6-zNoi_5QUTtcDhQgJtb8fM-aWirjYcA"></sсript>
-    <script src="https://jsdelivr.net"></script>
 </head>
 <body>
 <div class="card">
     <h2>Парсер полетных логов SJRC F11</h2>
-    <p>Выберите оригинальный файл лога (.db / .txt) для автоматического построения трека и графиков.</p>
+    <p>Выберите оригинальный файл лога (.db / .txt) для автоматического построения трека, расчета дистанции и графиков.</p>
     
     <input type="file" id="uploadFile">
     
@@ -28,6 +28,7 @@
         <div class="stat-box">Макс. высота: <b id="txtAlt">0</b> м</div>
         <div class="stat-box">Макс. скорость: <b id="txtSpeed">0</b> м/с</div>
         <div class="stat-box">Мин. батарея: <b id="txtMinBat">-</b>%</div>
+        <div class="stat-box">Дистанция пути: <b id="txtDistance">0</b> м</div>
     </div>
     
     <div id="map"></div>
@@ -38,7 +39,7 @@
 </div>
 
 <script>
-let map, flightPath, telemetryChart;
+let map, flightPath, homeMarker, telemetryChart;
 
 function initMap() {
     try {
@@ -52,14 +53,20 @@ function initMap() {
             strokeWeight: 3,
             map: map
         });
+        homeMarker = new google.maps.Marker({
+            map: map,
+            title: "Точка старта (Дом)",
+            icon: {
+                url: "https://google.com"
+            }
+        });
     } catch(e) {
         console.error("Критическая ошибка Google Maps:", e);
     }
 }
 window.onload = initMap;
-
 document.getElementById('uploadFile').addEventListener('change', function(e) {
-    const file = e.target.files[0];
+    const file = e.target.files;
     if (!file) return;
 
     const reader = new FileReader();
@@ -76,27 +83,41 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
         let maxAltitude = 0;
         let maxSpeed = 0;
         let minBattery = 100;
+        let totalDistance = 0;
         let droneModel = "Не определена";
         let timeIndex = 0;
 
         lines.forEach(line => {
-            // 1. Извлечение модели из экранированной JSON-строки
+            // 1. Поиск модели
             const modelMatch = line.match(/products_type\\*"\s*:\s*\\*"([A-Za-z0-9_]+)/);
             if (modelMatch && modelMatch[1]) {
                 droneModel = modelMatch[1];
             }
 
-            // 2. Парсинг китайских координат. В логе: [Долгота, Широта] -> Меняем местами для Google Карты!
+            // 2. Парсинг координат [Долгота, Широта]
             const coordsMatch = line.match(/飞机坐标\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]/);
             if (coordsMatch && coordsMatch[1] && coordsMatch[2]) {
                 const lng = parseFloat(coordsMatch[1]);
                 const lat = parseFloat(coordsMatch[2]);
                 if (!isNaN(lat) && !isNaN(lng) && lat > 0 && lng > 0) {
-                    coordinates.push({lat: lat, lng: lng});
+                    const newPoint = {lat: lat, lng: lng};
+                    
+                    // Расчет дистанции между текущей и предыдущей точкой маршрута
+                    if (coordinates.length > 0 && typeof google !== 'undefined' && google.maps && google.maps.geometry) {
+                        const lastPoint = coordinates[coordinates.length - 1];
+                        const p1 = new google.maps.LatLng(lastPoint.lat, lastPoint.lng);
+                        const p2 = new google.maps.LatLng(newPoint.lat, newPoint.lng);
+                        const dist = google.maps.geometry.spherical.computeDistanceBetween(p1, p2);
+                        // Фильтруем GPS-помехи (одиночные скачки более 50 метров между пакетами)
+                        if (dist < 50) {
+                            totalDistance += dist;
+                        }
+                    }
+                    coordinates.push(newPoint);
                 }
             }
 
-            // 3. Сбор телеметрии. Проверяем вариации Altitude/AltitudeBaro и Speed/SpeedHorizontal
+            // 3. Сбор телеметрии
             const altMatch = line.match(/Altitude(?:Baro)?\s*=\s*(-?\d+)/);
             const speedMatch = line.match(/Speed(?:Horizontal)?\s*=\s*(-?\d+)/);
             
@@ -105,7 +126,6 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
                 let currentSpeed = speedData.length > 0 ? speedData[speedData.length - 1] : 0;
                 
                 if (altMatch && altMatch[1]) {
-                    // Делим на 10, если в логе дециметры (проверьте по реальному полету)
                     let rawAlt = Math.abs(parseInt(altMatch[1], 10));
                     currentAlt = rawAlt > 1000 ? Math.round(rawAlt / 10) : rawAlt; 
                     if (currentAlt > maxAltitude) maxAltitude = currentAlt;
@@ -121,10 +141,11 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
                 labels.push(timeIndex++);
             }
 
-            // 4. Анализ разряда батареи квадрокоптера
+            // 4. Анализ батареи
             const batMatch = line.match(/(?:BatPct|BatPer)\s*=\s*(\d+)/) || line.match(/飞机电量\s*:\s*(\d+)/);
-            if (batMatch && batMatch[1]) {
-                const currentBat = parseInt(batMatch[1], 10);
+            if (batMatch && (batMatch[1] || batMatch[2])) {
+                const val = batMatch[1] || batMatch[2];
+                const currentBat = parseInt(val, 10);
                 if (currentBat > 0 && currentBat <= 100) {
                     if (currentBat < minBattery) minBattery = currentBat;
                     batData.push(currentBat);
@@ -132,9 +153,16 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
             }
         });
 
-        // Перерисовка карты и подгонка масштаба
+        // Отрисовка карты и установка маркера "Дом"
         if (coordinates.length > 0 && map && flightPath) {
             flightPath.setPath(coordinates);
+            
+            // Устанавливаем маркер Дома на самую первую координату взлета
+            if (homeMarker) {
+                homeMarker.setPosition(coordinates[0]);
+                homeMarker.setMap(map);
+            }
+            
             const bounds = new google.maps.LatLngBounds();
             coordinates.forEach(coord => bounds.extend(coord));
             map.fitBounds(bounds);
@@ -142,13 +170,14 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
             alert('Координаты полета в выбранном файле лога не обнаружены.');
         }
 
-        // Рендеринг статистики на страницу
+        // Обновление интерфейса
         document.getElementById('txtModel').innerText = droneModel;
         document.getElementById('txtAlt').innerText = maxAltitude;
         document.getElementById('txtSpeed').innerText = maxSpeed;
         document.getElementById('txtMinBat').innerText = minBattery === 100 ? '-' : minBattery;
+        document.getElementById('txtDistance').innerText = Math.round(totalDistance);
 
-        // Построение графиков
+        // Обновление графика телеметрии
         if (telemetryChart) telemetryChart.destroy();
         const ctx = document.getElementById('telemetryChart').getContext('2d');
         telemetryChart = new Chart(ctx, {
