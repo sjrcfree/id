@@ -5,36 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Анализатор логов SJRC</title>
 <style>
-    body { font-family: Arial, sans-serif; max-width: 1000px; margin: 20px auto; padding: 0 15px; background: #f5f5f5; }
-    .card { background: white; padding: 25px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); margin-bottom: 20px; }
-    input[type="file"] { margin: 15px 0; padding: 10px; width: 100%; box-sizing: border-box; }
-    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 15px; margin: 15px 0; }
-    .stat-box { background: #f8f9fa; padding: 12px; border-left: 4px solid #007bff; border-radius: 4px; }
-    #map { width: 100%; height: 400px; border-radius: 6px; border: 1px solid #ddd; margin-top: 15px; }
-    .chart-container { position: relative; height: 300px; width: 100%; margin-top: 25px; }
+    body { font-family: sans-serif; max-width: 1000px; margin: 20px auto; background: #f5f5f5; }
+    .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+    #map { width: 100%; height: 450px; border: 1px solid #ddd; display: block; } /* Обязательные размеры */
+    .chart-container { position: relative; height: 350px; width: 100%; }
 </style>
-<!-- Подключение Google Maps API -->
 <script src="https://googleapis.com"></script>
-<!-- Подключение Chart.js для графиков -->
 <script src="https://jsdelivr.net"></script>
 </head>
 <body>
 <div class="card">
-    <h2>Анализатор полетных логов SJRC (.db)</h2>
-    <p>Выберите текстовый файл лога для анализа параметров, построения маршрута и графиков телеметрии.</p>
-    
+    <h2>Парсер полетных логов SJRC</h2>
     <input type="file" id="uploadFile">
-    
-    <div class="stats-grid">
-        <div class="stat-box">Модель: <b id="txtModel">-</b></div>
-        <div class="stat-box">Макс. высота: <b id="txtAlt">0</b> м</div>
-        <div class="stat-box">Макс. скорость: <b id="txtSpeed">0</b> м/с</div>
-        <div class="stat-box">Мин. батарея: <b id="txtMinBat">100</b>%</div>
+    <div style="margin: 15px 0;">
+        <p>Модель дрона: <b id="txtModel">-</b></p>
+        <p>Макс. высота: <b id="txtAlt">0</b> м</p>
+        <p>Макс. скорость: <b id="txtSpeed">0</b> м/с</p>
+        <p>Мин. батарея: <b id="txtMinBat">-</b>%</p>
     </div>
-    
     <div id="map"></div>
-    
-    <div class="chart-container">
+    <div class="chart-container" style="margin-top: 20px;">
         <canvas id="telemetryChart"></canvas>
     </div>
 </div>
@@ -76,20 +66,16 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
         let droneModel = "Не определена";
         let timeIndex = 0;
 
-        // Новые регулярные выражения под ваш формат файла
-        const modelRegex = /products_type\s*=\s*([A-Za-z0-9_]+)/;
-        const coordsRegex = /飞机坐标\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]/;
-        const altRegex = /Altitude(?:Baro)?\s*=\s*(-?\d+)/;
-        const speedRegex = /Speed(?:Horizontal)?\s*=\s*(-?\d+)/;
-        const batteryRegex = /(?:BatPct|BatPer)\s*=\s*(\d+)|飞机电量\s*:\s*(\d+)%/;
         lines.forEach(line => {
-            // Поиск модели
-            const modelMatch = line.match(modelRegex);
-            if (modelMatch && modelMatch[1]) droneModel = modelMatch[1];
+            // 1. Поиск модели дрона
+            const modelMatch = line.match(/products_type\s*=\s*([A-Za-z0-9_]+)/);
+            if (modelMatch) {
+                droneModel = modelMatch[1];
+            }
 
-            // Поиск координат из строки "飞机坐标[Долгота , Широка]"
-            const coordsMatch = line.match(coordsRegex);
-            if (coordsMatch && coordsMatch[1] && coordsMatch[2]) {
+            // 2. Поиск координат из строки "飞机坐标[30.315839767456055 , 60.08655548095703]"
+            const coordsMatch = line.match(/飞机坐标\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]/);
+            if (coordsMatch) {
                 const lng = parseFloat(coordsMatch[1]);
                 const lat = parseFloat(coordsMatch[2]);
                 if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
@@ -97,19 +83,19 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
                 }
             }
 
-            // Поиск высоты и скорости для статистики и графиков
-            const altMatch = line.match(altRegex);
-            const speedMatch = line.match(speedRegex);
+            // 3. Извлечение высоты и скорости из блоков телеметрии (например, в функциональном слове 8C или 9D)
+            const altMatch = line.match(/Altitude\s*=\s*(-?\d+)/);
+            const speedMatch = line.match(/Speed\s*=\s*(-?\d+)/);
             
             if (altMatch || speedMatch) {
-                let currentAlt = 0;
-                let currentSpeed = 0;
+                let currentAlt = altData.length > 0 ? altData[altData.length - 1] : 0;
+                let currentSpeed = speedData.length > 0 ? speedData[speedData.length - 1] : 0;
                 
-                if (altMatch && altMatch[1]) {
+                if (altMatch) {
                     currentAlt = Math.abs(parseInt(altMatch[1], 10));
                     if (currentAlt > maxAltitude) maxAltitude = currentAlt;
                 }
-                if (speedMatch && speedMatch[1]) {
+                if (speedMatch) {
                     currentSpeed = Math.abs(parseInt(speedMatch[1], 10));
                     if (currentSpeed > maxSpeed) maxSpeed = currentSpeed;
                 }
@@ -119,21 +105,21 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
                 labels.push(timeIndex++);
             }
 
-            // Поиск батареи (проверяем обе группы захвата из регулярки)
-            const batteryMatch = line.match(batteryRegex);
-            if (batteryMatch) {
-                const val = batteryMatch[1] || batteryMatch[2];
-                if (val) {
-                    const currentBat = parseInt(val, 10);
-                    if (currentBat > 0 && currentBat <= 100) {
-                        if (currentBat < minBattery) minBattery = currentBat;
-                        batData.push(currentBat);
-                    }
+            // 4. Поиск уровня заряда батареи
+            const batMatch = line.match(/(?:BatPct|BatPer)\s*=\s*(\d+)/) || line.match(/飞机电量\s*:\s*(\d+)%/);
+            if (batMatch) {
+                const currentBat = parseInt(batMatch[1], 10);
+                if (currentBat > 0 && currentBat <= 100) {
+                    if (currentBat < minBattery) minBattery = currentBat;
+                    batData.push(currentBat);
                 }
             }
         });
+        // Отображение маршрута на карте
         if (coordinates.length > 0) {
             flightPath.setPath(coordinates);
+            
+            // Автоматически центрируем и масштабируем карту по точкам полета
             const bounds = new google.maps.LatLngBounds();
             coordinates.forEach(coord => bounds.extend(coord));
             map.fitBounds(bounds);
@@ -141,11 +127,13 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
             alert('Координаты полета в выбранном файле лога не обнаружены.');
         }
 
+        // Обновление текстовых полей на странице
         document.getElementById('txtModel').innerText = droneModel;
         document.getElementById('txtAlt').innerText = maxAltitude;
         document.getElementById('txtSpeed').innerText = maxSpeed;
         document.getElementById('txtMinBat').innerText = minBattery === 100 ? '-' : minBattery;
 
+        // Построение и обновление графика
         if (telemetryChart) telemetryChart.destroy();
         const ctx = document.getElementById('telemetryChart').getContext('2d');
         telemetryChart = new Chart(ctx, {
