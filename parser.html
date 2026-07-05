@@ -15,7 +15,7 @@
 </style>
 <!-- Подключение Google Maps API -->
 <script src="https://googleapis.com"></script>
-<!-- Подключение Chart.js для графиков телеметрии -->
+<!-- Подключение Chart.js для графиков -->
 <script src="https://jsdelivr.net"></script>
 </head>
 <body>
@@ -76,41 +76,60 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
         let droneModel = "Не определена";
         let timeIndex = 0;
 
-        const coordsRegex = /planeLatitude\s*=\s*([\d,]+).*planeLongitude\s*=\s*([\d,]+)/;
+        // Новые регулярные выражения под ваш формат файла
         const modelRegex = /products_type\s*=\s*([A-Za-z0-9_]+)/;
-        const telemetryRegex = /Altitude\s*=\s*(-?\d+).*Speed\s*=\s*(-?\d+)/;
-        const batteryRegex = /Bat(?:Per|Pct)\s*=\s*(\d+)/;
-
+        const coordsRegex = /飞机坐标\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]/;
+        const altRegex = /Altitude(?:Baro)?\s*=\s*(-?\d+)/;
+        const speedRegex = /Speed(?:Horizontal)?\s*=\s*(-?\d+)/;
+        const batteryRegex = /(?:BatPct|BatPer)\s*=\s*(\d+)|飞机电量\s*:\s*(\d+)%/;
         lines.forEach(line => {
+            // Поиск модели
             const modelMatch = line.match(modelRegex);
-            if (modelMatch) droneModel = modelMatch[1];
+            if (modelMatch && modelMatch[1]) droneModel = modelMatch[1];
+
+            // Поиск координат из строки "飞机坐标[Долгота , Широка]"
             const coordsMatch = line.match(coordsRegex);
-            if (coordsMatch) {
-                const lat = parseFloat(coordsMatch[1].replace(',', '.'));
-                const lng = parseFloat(coordsMatch[2].replace(',', '.'));
-                if (!isNaN(lat) && !isNaN(lng)) {
+            if (coordsMatch && coordsMatch[1] && coordsMatch[2]) {
+                const lng = parseFloat(coordsMatch[1]);
+                const lat = parseFloat(coordsMatch[2]);
+                if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
                     coordinates.push({lat: lat, lng: lng});
                 }
             }
 
-            const telemetryMatch = line.match(telemetryRegex);
-            if (telemetryMatch) {
-                const currentAlt = Math.abs(parseInt(telemetryMatch[1], 10));
-                const currentSpeed = Math.abs(parseInt(telemetryMatch[2], 10));
+            // Поиск высоты и скорости для статистики и графиков
+            const altMatch = line.match(altRegex);
+            const speedMatch = line.match(speedRegex);
+            
+            if (altMatch || speedMatch) {
+                let currentAlt = 0;
+                let currentSpeed = 0;
                 
-                if (currentAlt > maxAltitude) maxAltitude = currentAlt;
-                if (currentSpeed > maxSpeed) maxSpeed = currentSpeed;
+                if (altMatch && altMatch[1]) {
+                    currentAlt = Math.abs(parseInt(altMatch[1], 10));
+                    if (currentAlt > maxAltitude) maxAltitude = currentAlt;
+                }
+                if (speedMatch && speedMatch[1]) {
+                    currentSpeed = Math.abs(parseInt(speedMatch[1], 10));
+                    if (currentSpeed > maxSpeed) maxSpeed = currentSpeed;
+                }
                 
                 altData.push(currentAlt);
                 speedData.push(currentSpeed);
                 labels.push(timeIndex++);
             }
 
+            // Поиск батареи (проверяем обе группы захвата из регулярки)
             const batteryMatch = line.match(batteryRegex);
             if (batteryMatch) {
-                const currentBat = parseInt(batteryMatch[1], 10);
-                if (currentBat > 0 && currentBat < minBattery) minBattery = currentBat;
-                batData.push(currentBat);
+                const val = batteryMatch[1] || batteryMatch[2];
+                if (val) {
+                    const currentBat = parseInt(val, 10);
+                    if (currentBat > 0 && currentBat <= 100) {
+                        if (currentBat < minBattery) minBattery = currentBat;
+                        batData.push(currentBat);
+                    }
+                }
             }
         });
         if (coordinates.length > 0) {
@@ -119,7 +138,7 @@ document.getElementById('uploadFile').addEventListener('change', function(e) {
             coordinates.forEach(coord => bounds.extend(coord));
             map.fitBounds(bounds);
         } else {
-            alert('Координаты полета в выбранном логе не обнаружены.');
+            alert('Координаты полета в выбранном файле лога не обнаружены.');
         }
 
         document.getElementById('txtModel').innerText = droneModel;
