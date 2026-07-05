@@ -199,6 +199,20 @@
         }
         .btn:hover { opacity: 0.9; }
 
+        .parser-section {
+            text-align: center;
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            color: white;
+        }
+        [data-theme="light"] .parser-section {
+            background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
+            color: #0369a1;
+        }
+        .parser-section h2 { color: inherit; border-bottom: 1px solid rgba(255,255,255,0.2); }
+        [data-theme="light"] .parser-section h2 { border-bottom: 1px solid rgba(3,105,161,0.2); }
+        .parser-btn { background-color: #007bff; color: white; border: none; }
+        .parser-btn:hover { background-color: #0056b3; }
+
         .social-links { display: flex; justify-content: center; gap: 15px; margin-top: 50px; flex-wrap: wrap; }
         .social-links a { color: var(--text-muted); text-decoration: none; padding: 10px 20px; border: 1px solid var(--border-color); border-radius: 20px; }
         .social-links a:hover { background-color: var(--container-bg); color: var(--text-main); }
@@ -235,6 +249,13 @@
         <div class="subtitle" id="siteSubtitle">База данных и приложения</div>
     </header>
     
+    <!-- Секция нового встроенного Анализатора логов -->
+    <section class="parser-section">
+        <h2 id="parserTitle">Анализатор логов полёта</h2>
+        <p id="parserText">У вас есть файлы истории полётов .db от квадрокоптера SJRC? Загрузите их в наш встроенный инструмент для расшифровки маршрута, скорости и высоты на карте.</p>
+        <a href="parser.html" class="btn parser-btn" id="parserBtn">Открыть Анализатор логов</a>
+    </section>
+
     <section>
         <h2 id="aboutTitle">О проекте</h2>
         <p id="aboutText">Сообщество SJRC FREE: база знаний и сравнение квадрокоптеров.</p>
@@ -268,64 +289,49 @@
         document.getElementById('langMenu').classList.toggle('show');
     }
 
-    // Закрывать меню при клике в любое другое место экрана
-    window.onclick = function() {
-        document.getElementById('langMenu').classList.remove('show');
-    }
-
-    // Переключение языков с обновлением флага на главной кнопке [bb3e9cbd1baaf856167cdfea41942d9e]
     function changeLanguage(lang, flagUrl) {
-        document.getElementById('currentFlag').src = flagUrl;
         document.getElementById('currentLangText').innerText = lang;
-        localStorage.setItem('lang', lang); // Сохранение выбора
+        document.getElementById('currentFlag').src = flagUrl;
+        document.getElementById('currentFlag').alt = lang;
+        document.getElementById('langMenu').classList.remove('show');
         
-        if (lang === 'EN') {
-            document.getElementById('siteSubtitle').innerText = 'Database and applications';
-            document.getElementById('aboutTitle').innerText = 'About Project';
-            document.getElementById('aboutText').innerText = 'SJRC FREE Community: knowledge base and drone comparison.';
-            document.getElementById('appsTitle').innerText = 'Applications';
+        // Базовый перевод контента
+        if(lang === 'EN') {
+            document.getElementById('siteSubtitle').innerText = "Database and Applications";
+            document.getElementById('aboutTitle').innerText = "About Project";
+            document.getElementById('aboutText').innerText = "SJRC FREE Community: knowledge base and drone comparison.";
+            document.getElementById('appsTitle').innerText = "Applications";
+            document.getElementById('parserTitle').innerText = "Flight Log Analyzer";
+            document.getElementById('parserText').innerText = "Have .db flight history files from your SJRC drone? Upload them to our tool to decode your route, speed, and altitude on the map.";
+            document.getElementById('parserBtn').innerText = "Open Log Analyzer";
         } else {
-            document.getElementById('siteSubtitle').innerText = 'База данных и приложения';
-            document.getElementById('aboutTitle').innerText = 'О проекте';
-            document.getElementById('aboutText').innerText = 'Сообщество SJRC FREE: база знаний и сравнение квадрокоптеров.';
-            document.getElementById('appsTitle').innerText = 'Приложения';
+            document.getElementById('siteSubtitle').innerText = "База данных и приложения";
+            document.getElementById('aboutTitle').innerText = "О проекте";
+            document.getElementById('aboutText').innerText = "Сообщество SJRC FREE: база знаний и сравнение квадрокоптеров.";
+            document.getElementById('appsTitle').innerText = "Приложения";
+            document.getElementById('parserTitle').innerText = "Анализатор логов полёта";
+            document.getElementById('parserText').innerText = "У вас есть файлы истории полётов .db от квадрокоптера SJRC? Загрузите их в наш встроенный инструмент для расшифровки маршрута, скорости и высоты на карте.";
+            document.getElementById('parserBtn').innerText = "Открыть Анализатор логов";
         }
     }
 
-// --- Восстановление настроек при загрузке ---
-window.onload = () => {
-    // Восстановление темы
-    if (localStorage.getItem('theme') === 'light') {
-        document.documentElement.setAttribute('data-theme', 'light');
+    // Закрытие меню при клике в любом другом месте
+    window.onclick = function() {
+        const langMenu = document.getElementById('langMenu');
+        if (langMenu) langMenu.classList.remove('show');
     }
-    // Восстановление языка
-    const savedLang = localStorage.getItem('lang');
-    if (savedLang === 'EN') changeLanguage('EN', 'https://flagcdn.com');
-    else changeLanguage('RU', 'https://flagcdn.com');
-};
-    
-    // Переключение тёмной/светлой темы [bb3e9cbd1baaf856167cdfea41942d9e]
+
+    // Переключение тем
     function toggleTheme() {
-        const currentTheme = document.documentElement.getAttribute('data-theme');
+        const body = document.body;
         const themeBtn = document.getElementById('themeBtn');
-        
-        if (currentTheme === 'light') {
-            document.documentElement.removeAttribute('data-theme');
-            themeBtn.innerText = 'Светлая тема';
-            localStorage.setItem('theme', 'dark');
+        if (body.hasAttribute('data-theme')) {
+            body.removeAttribute('data-theme');
+            themeBtn.innerText = "Светлая тема";
         } else {
-            document.documentElement.setAttribute('data-theme', 'light');
-            themeBtn.innerText = 'Тёмная тема';
-            localStorage.setItem('theme', 'light');
+            body.setAttribute('data-theme', 'light');
+            themeBtn.innerText = "Тёмная тема";
         }
-    }
-
-    // Восстановление темы из памяти браузера при загрузке страницы [bb3e9cbd1baaf856167cdfea41942d9e]
-    if (localStorage.getItem('theme') === 'light') {
-        document.documentElement.setAttribute('data-theme', 'light');
-        document.getElementById('themeBtn').innerText = 'Тёмная тема';
-    } else {
-        document.getElementById('themeBtn').innerText = 'Светлая тема';
     }
 </script>
     <p style="text-align: center; margin-top: 40px;">
