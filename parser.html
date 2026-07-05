@@ -7,21 +7,34 @@
     <style>
         body { font-family: sans-serif; max-width: 1000px; margin: 20px auto; padding: 0 15px; background: #f5f5f5; }
         .card { background: white; padding: 25px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); margin-bottom: 20px; }
-        input[type="file"] { margin: 15px 0; padding: 10px; width: 100%; box-sizing: border-box; }
+        input[type="file"] { margin: 15px 0; padding: 12px; width: 100%; box-sizing: border-box; border: 2px dashed #007bff; border-radius: 6px; cursor: pointer; }
+        
+        /* Стили для СТАТУС-БАРА */
+        .status-container { margin: 15px 0; padding: 12px; background: #e9ecef; border-radius: 6px; font-weight: bold; font-size: 14px; color: #495057; display: flex; align-items: center; justify-content: space-between; }
+        .status-badge { padding: 4px 10px; border-radius: 4px; color: white; background: #6c757d; }
+        .status-loading { background: #ffc107; color: #212529; }
+        .status-success { background: #28a745; }
+        .status-error { background: #dc3545; }
+
         .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 15px; margin: 15px 0; }
         .stat-box { background: #f8f9fa; padding: 12px; border-left: 4px solid #007bff; border-radius: 4px; }
-        #map { width: 100%; height: 450px; border: 1px solid #ddd; border-radius: 6px; margin-top: 15px; background: #e5e3df; }
+        #map { width: 100%; height: 480px; border: 1px solid #ddd; border-radius: 6px; margin-top: 15px; display: block; background: #e5e3df; }
         .chart-container { position: relative; height: 350px; width: 100%; margin-top: 25px; }
     </style>
-    <!-- Важно: в ссылку добавлен параметр &libraries=geometry для расчета дистанции -->
     <sсript srс="https://mаps.gооglеаpis.соm/mаps/аpi/js?kеy=AIzaSyB6-zNoi_5QUTtcDhQgJtb8fM-aWirjYcA"></sсript>
 </head>
 <body>
 <div class="card">
-    <h2>Парсер полетных логов SJRC F11</h2>
-    <p>Выберите оригинальный файл лога (.db / .txt) для автоматического построения трека, расчета дистанции и графиков.</p>
+    <h2>Парсер полетных логов SJRC F11 (.db)</h2>
+    <p>Загрузите оригинальный лог-файл. Обработка происходит локально в браузере.</p>
     
-    <input type="file" id="uploadFile">
+    <input type="file" id="uploadFile" accept=".db,.txt">
+    
+    <!-- Визуальный Статус-Бар -->
+    <div class="status-container">
+        <span id="statusText">Ожидание загрузки файла лога...</span>
+        <span id="statusBadge" class="status-badge">ГОТОВ</span>
+    </div>
     
     <div class="stats-grid">
         <div class="stat-box">Модель дрона: <b id="txtModel">-</b></div>
@@ -56,151 +69,186 @@ function initMap() {
         homeMarker = new google.maps.Marker({
             map: map,
             title: "Точка старта (Дом)",
-            icon: {
-                url: "https://google.com"
-            }
+            icon: { url: "https://google.com" }
         });
+        showStatus("Карта Google Maps успешно инициализирована", "success");
     } catch(e) {
-        console.error("Критическая ошибка Google Maps:", e);
+        showStatus("Ошибка загрузки Google Maps: Проверьте API ключ или интернет", "error");
+        console.error(e);
     }
 }
 window.onload = initMap;
+
+function showStatus(text, type = "info") {
+    const textEl = document.getElementById('statusText');
+    const badgeEl = document.getElementById('statusBadge');
+    textEl.innerText = text;
+    badgeEl.className = "status-badge";
+    
+    if (type === "success") { badgeEl.innerText = "УСПЕХ"; badgeEl.classList.add("status-success"); }
+    else if (type === "loading") { badgeEl.innerText = "ОБРАБОТКА"; badgeEl.classList.add("status-loading"); }
+    else if (type === "error") { badgeEl.innerText = "ОШИБКА"; badgeEl.classList.add("status-error"); }
+    else { badgeEl.innerText = "ГОТОВ"; }
+}
 document.getElementById('uploadFile').addEventListener('change', function(e) {
-    const file = e.target.files;
+    const file = e.target.files[0];
     if (!file) return;
+
+    showStatus("Чтение файла: " + file.name + " (" + Math.round(file.size / 1024) + " КБ)...", "loading");
 
     const reader = new FileReader();
     reader.onload = function(evt) {
-        const text = evt.target.result;
-        const lines = text.split('\n');
-        
-        const coordinates = [];
-        const altData = [];
-        const speedData = [];
-        const batData = [];
-        const labels = [];
-        
-        let maxAltitude = 0;
-        let maxSpeed = 0;
-        let minBattery = 100;
-        let totalDistance = 0;
-        let droneModel = "Не определена";
-        let timeIndex = 0;
+        try {
+            showStatus("Декодирование бинарных данных...", "loading");
+            
+            // Читаем как массив байтов и принудительно декодируем в UTF-8
+            const arrayBuffer = evt.target.result;
+            const uint8Array = new Uint8Array(arrayBuffer);
+            const decoder = new TextDecoder('utf-8');
+            const text = decoder.decode(uint8Array);
+            
+            const lines = text.split(/[\r\n]+/);
+            showStatus("Найдено строк для анализа: " + lines.length + ". Парсинг...", "loading");
 
-        lines.forEach(line => {
-            // 1. Поиск модели
-            const modelMatch = line.match(/products_type\\*"\s*:\s*\\*"([A-Za-z0-9_]+)/);
-            if (modelMatch && modelMatch[1]) {
-                droneModel = modelMatch[1];
-            }
+            const coordinates = [];
+            const altData = [];
+            const speedData = [];
+            const batData = [];
+            const labels = [];
+            
+            let maxAltitude = 0;
+            let maxSpeed = 0;
+            let minBattery = 100;
+            let totalDistance = 0;
+            let droneModel = "Не определена";
+            let timeIndex = 0;
 
-            // 2. Парсинг координат [Долгота, Широта]
-            const coordsMatch = line.match(/飞机坐标\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]/);
-            if (coordsMatch && coordsMatch[1] && coordsMatch[2]) {
-                const lng = parseFloat(coordsMatch[1]);
-                const lat = parseFloat(coordsMatch[2]);
-                if (!isNaN(lat) && !isNaN(lng) && lat > 0 && lng > 0) {
-                    const newPoint = {lat: lat, lng: lng};
+            lines.forEach(line => {
+                if (!line.trim()) return;
+
+                // 1. Поиск модели дрона
+                const modelMatch = line.match(/products_type\\*"\s*:\s*\\*"([A-Za-z0-9_]+)/);
+                if (modelMatch && modelMatch[1]) {
+                    droneModel = modelMatch[1];
+                }
+
+                // 2. Парсинг координат [Долгота, Широта] -> Меняем местами для Google Maps
+                const coordsMatch = line.match(/飞机坐标\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]/);
+                if (coordsMatch && coordsMatch[1] && coordsMatch[2]) {
+                    const lng = parseFloat(coordsMatch[1]);
+                    const lat = parseFloat(coordsMatch[2]);
+                    if (!isNaN(lat) && !isNaN(lng) && lat > 0 && lng > 0) {
+                        const newPoint = {lat: lat, lng: lng};
+                        
+                        if (coordinates.length > 0 && typeof google !== 'undefined' && google.maps && google.maps.geometry) {
+                            const lastPoint = coordinates[coordinates.length - 1];
+                            const p1 = new google.maps.LatLng(lastPoint.lat, lastPoint.lng);
+                            const p2 = new google.maps.LatLng(newPoint.lat, newPoint.lng);
+                            const dist = google.maps.geometry.spherical.computeDistanceBetween(p1, p2);
+                            if (dist < 50) { // Игнорируем резкие GPS-выбросы
+                                totalDistance += dist;
+                            }
+                        }
+                        coordinates.push(newPoint);
+                    }
+                }
+
+                // 3. Извлечение телеметрии высоты и скорости
+                const altMatch = line.match(/Altitude(?:Baro)?\s*=\s*(-?\d+)/);
+                const speedMatch = line.match(/Speed(?:Horizontal)?\s*=\s*(-?\d+)/);
+                
+                if (altMatch || speedMatch) {
+                    let currentAlt = altData.length > 0 ? altData[altData.length - 1] : 0;
+                    let currentSpeed = speedData.length > 0 ? speedData[speedData.length - 1] : 0;
                     
-                    // Расчет дистанции между текущей и предыдущей точкой маршрута
-                    if (coordinates.length > 0 && typeof google !== 'undefined' && google.maps && google.maps.geometry) {
-                        const lastPoint = coordinates[coordinates.length - 1];
-                        const p1 = new google.maps.LatLng(lastPoint.lat, lastPoint.lng);
-                        const p2 = new google.maps.LatLng(newPoint.lat, newPoint.lng);
-                        const dist = google.maps.geometry.spherical.computeDistanceBetween(p1, p2);
-                        // Фильтруем GPS-помехи (одиночные скачки более 50 метров между пакетами)
-                        if (dist < 50) {
-                            totalDistance += dist;
+                    if (altMatch && altMatch[1]) {
+                        let rawAlt = Math.abs(parseInt(altMatch[1], 10));
+                        currentAlt = rawAlt > 1000 ? Math.round(rawAlt / 10) : rawAlt; 
+                        if (currentAlt > maxAltitude) maxAltitude = currentAlt;
+                    }
+                    if (speedMatch && speedMatch[1]) {
+                        let rawSpeed = Math.abs(parseInt(speedMatch[1], 10));
+                        currentSpeed = rawSpeed > 100 ? Math.round(rawSpeed / 10) : rawSpeed;
+                        if (currentSpeed > maxSpeed) maxSpeed = currentSpeed;
+                    }
+                    
+                    altData.push(currentAlt);
+                    speedData.push(currentSpeed);
+                    labels.push(timeIndex++);
+                }
+
+                // 4. Поиск заряда батареи
+                const batMatch = line.match(/(?:BatPct|BatPer)\s*=\s*(\d+)/) || line.match(/飞机电量\s*:\s*(\d+)/);
+                if (batMatch) {
+                    const val = batMatch[1] || batMatch[2];
+                    if (val) {
+                        const currentBat = parseInt(val, 10);
+                        if (currentBat > 0 && currentBat <= 100) {
+                            if (currentBat < minBattery) minBattery = currentBat;
+                            batData.push(currentBat);
                         }
                     }
-                    coordinates.push(newPoint);
                 }
-            }
+            });
 
-            // 3. Сбор телеметрии
-            const altMatch = line.match(/Altitude(?:Baro)?\s*=\s*(-?\d+)/);
-            const speedMatch = line.match(/Speed(?:Horizontal)?\s*=\s*(-?\d+)/);
-            
-            if (altMatch || speedMatch) {
-                let currentAlt = altData.length > 0 ? altData[altData.length - 1] : 0;
-                let currentSpeed = speedData.length > 0 ? speedData[speedData.length - 1] : 0;
+            // Отображение результатов на карте и обновление маркера "Дом"
+            if (coordinates.length > 0 && map && flightPath) {
+                flightPath.setPath(coordinates);
+                if (homeMarker) {
+                    homeMarker.setPosition(coordinates[0]);
+                    homeMarker.setMap(map);
+                }
+                const bounds = new google.maps.LatLngBounds();
+                coordinates.forEach(coord => bounds.extend(coord));
+                map.fitBounds(bounds);
                 
-                if (altMatch && altMatch[1]) {
-                    let rawAlt = Math.abs(parseInt(altMatch[1], 10));
-                    currentAlt = rawAlt > 1000 ? Math.round(rawAlt / 10) : rawAlt; 
-                    if (currentAlt > maxAltitude) maxAltitude = currentAlt;
-                }
-                if (speedMatch && speedMatch[1]) {
-                    let rawSpeed = Math.abs(parseInt(speedMatch[1], 10));
-                    currentSpeed = rawSpeed > 100 ? Math.round(rawSpeed / 10) : rawSpeed;
-                    if (currentSpeed > maxSpeed) maxSpeed = currentSpeed;
-                }
-                
-                altData.push(currentAlt);
-                speedData.push(currentSpeed);
-                labels.push(timeIndex++);
+                showStatus("Данные успешно обработаны. Отрисовано точек маршрута: " + coordinates.length, "success");
+            } else {
+                showStatus("Файл прочитан, но географические координаты полета в нем не найдены.", "error");
             }
 
-            // 4. Анализ батареи
-            const batMatch = line.match(/(?:BatPct|BatPer)\s*=\s*(\d+)/) || line.match(/飞机电量\s*:\s*(\d+)/);
-            if (batMatch && (batMatch[1] || batMatch[2])) {
-                const val = batMatch[1] || batMatch[2];
-                const currentBat = parseInt(val, 10);
-                if (currentBat > 0 && currentBat <= 100) {
-                    if (currentBat < minBattery) minBattery = currentBat;
-                    batData.push(currentBat);
-                }
-            }
-        });
+            // Обновление текстовой статистики на экране
+            document.getElementById('txtModel').innerText = droneModel;
+            document.getElementById('txtAlt').innerText = maxAltitude;
+            document.getElementById('txtSpeed').innerText = maxSpeed;
+            document.getElementById('txtMinBat').innerText = minBattery === 100 ? '-' : minBattery;
+            document.getElementById('txtDistance').innerText = Math.round(totalDistance);
 
-        // Отрисовка карты и установка маркера "Дом"
-        if (coordinates.length > 0 && map && flightPath) {
-            flightPath.setPath(coordinates);
-            
-            // Устанавливаем маркер Дома на самую первую координату взлета
-            if (homeMarker) {
-                homeMarker.setPosition(coordinates[0]);
-                homeMarker.setMap(map);
-            }
-            
-            const bounds = new google.maps.LatLngBounds();
-            coordinates.forEach(coord => bounds.extend(coord));
-            map.fitBounds(bounds);
-        } else {
-            alert('Координаты полета в выбранном файле лога не обнаружены.');
+            // Построение и обновление графиков Chart.js
+            if (telemetryChart) telemetryChart.destroy();
+            const ctx = document.getElementById('telemetryChart').getContext('2d');
+            telemetryChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        { label: 'Высота (м)', data: altData, borderColor: '#007bff', backgroundColor: 'transparent', yAxisID: 'y' },
+                        { label: 'Скорость (м/с)', data: speedData, borderColor: '#28a745', backgroundColor: 'transparent', yAxisID: 'y' },
+                        { label: 'Батарея (%)', data: batData, borderColor: '#ffc107', backgroundColor: 'transparent', yAxisID: 'y1' }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: { type: 'linear', display: true, position: 'left', title: { display: true, text: 'Высота / Скорость' } },
+                        y1: { type: 'linear', display: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'Батарея (%)' }, min: 0, max: 100 }
+                    }
+                }
+            });
+
+        } catch (err) {
+            showStatus("Критическая ошибка обработки скриптом: " + err.message, "error");
+            console.error(err);
         }
-
-        // Обновление интерфейса
-        document.getElementById('txtModel').innerText = droneModel;
-        document.getElementById('txtAlt').innerText = maxAltitude;
-        document.getElementById('txtSpeed').innerText = maxSpeed;
-        document.getElementById('txtMinBat').innerText = minBattery === 100 ? '-' : minBattery;
-        document.getElementById('txtDistance').innerText = Math.round(totalDistance);
-
-        // Обновление графика телеметрии
-        if (telemetryChart) telemetryChart.destroy();
-        const ctx = document.getElementById('telemetryChart').getContext('2d');
-        telemetryChart = new Chart(ctx, {
-            type: 'line',
-            data: {
-                labels: labels,
-                datasets: [
-                    { label: 'Высота (м)', data: altData, borderColor: '#007bff', backgroundColor: 'transparent', yAxisID: 'y' },
-                    { label: 'Скорость (м/с)', data: speedData, borderColor: '#28a745', backgroundColor: 'transparent', yAxisID: 'y' },
-                    { label: 'Батарея (%)', data: batData, borderColor: '#ffc107', backgroundColor: 'transparent', yAxisID: 'y1' }
-                ]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                scales: {
-                    y: { type: 'linear', display: true, position: 'left', title: { display: true, text: 'Высота / Скорость' } },
-                    y1: { type: 'linear', display: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'Батарея (%)' }, min: 0, max: 100 }
-                }
-            }
-        });
     };
-    reader.readAsText(file);
+    
+    reader.onerror = function() {
+        showStatus("Не удалось физически прочитать файл с диска.", "error");
+    };
+
+    // Читаем строго как ArrayBuffer для корректной работы декодера байтов
+    reader.readAsArrayBuffer(file);
 });
 </script>
 </body>
